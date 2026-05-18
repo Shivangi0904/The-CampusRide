@@ -57,7 +57,7 @@ frontend/
 
 ## Environment Variables
 
-Do not commit real `.env` files to GitHub. This repository includes `.env.example` files as templates.
+This repository includes `.env.example` files as templates.
 
 Backend variables in `backend/.env`:
 
@@ -146,55 +146,5 @@ For phone testing, install Expo Go on your phone, keep your phone and laptop on 
 - `rideTaken({ rideId })` clears the ride from other drivers.
 - `goOffline(userId)` removes driver from online drivers.
 
-## Uploading This Project To GitHub
 
-1. Create a new empty repository on GitHub.
-2. Open a terminal in the project root: `C:\Users\hp\Documents\New project`.
-3. Check what will be uploaded:
 
-```bash
-git status
-```
-
-4. Add only the CampusRide project files:
-
-```bash
-git add .gitignore README.md backend frontend
-```
-
-5. Commit the project:
-
-```bash
-git commit -m "Initial CampusRide full-stack app"
-```
-
-6. Rename the branch to `main`:
-
-```bash
-git branch -M main
-```
-
-7. Connect your GitHub repository:
-
-```bash
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY_NAME.git
-```
-
-8. Push to GitHub:
-
-```bash
-git push -u origin main
-```
-
-If the remote already exists, update it with:
-
-```bash
-git remote set-url origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY_NAME.git
-```
-
-## Important Notes
-
-- Real `.env` files are ignored and should stay private.
-- Uploaded QR images are ignored except for `backend/uploads/qr/.gitkeep`.
-- Do not upload `node_modules`; dependencies are restored with `npm install`.
-- If the extra `ai-summarizer/` folder in the parent directory is unrelated, do not add it to this repository.
