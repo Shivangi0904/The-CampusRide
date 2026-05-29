@@ -5,7 +5,7 @@ const app = require("./app");
 const connectDB = require("./config/db");
 const { initSocket } = require("./sockets/socketHandler");
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 2020;
 
 async function start() {
   await connectDB();

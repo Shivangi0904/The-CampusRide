@@ -1,4 +1,5 @@
 const Driver = require("../models/Driver");
+const Ride = require("../models/Ride");
 const { haversineDistance } = require("../utils/distanceCalculator");
 
 class PriorityQueue {
@@ -40,4 +41,31 @@ async function findNearestDriver(pickupLocation) {
   };
 }
 
-module.exports = { findNearestDriver, PriorityQueue };
+async function getSortedAvailableDrivers(pickupLocation, excludedDriverIds = []) {
+  const busyDriverIds = await Ride.distinct("driverId", {
+    status: { $in: ["accepted", "ongoing"] },
+    driverId: { $ne: null },
+  });
+
+  const normalizedExcludedIds = excludedDriverIds.map((id) => id.toString());
+  const normalizedBusyIds = busyDriverIds.map((id) => id.toString());
+  const onlineDrivers = await Driver.find({ isOnline: true }).populate("userId", "name rating phone");
+  const queue = new PriorityQueue();
+
+  onlineDrivers.forEach((driver) => {
+    const driverId = driver._id.toString();
+    if (normalizedExcludedIds.includes(driverId) || normalizedBusyIds.includes(driverId)) {
+      return;
+    }
+
+    const priority = haversineDistance(driver.currentLocation, pickupLocation);
+    queue.enqueue(driver, priority);
+  });
+
+  return queue.items.map(({ value, priority }) => ({
+    driver: value,
+    distanceFromPickup: priority,
+  }));
+}
+
+module.exports = { findNearestDriver, getSortedAvailableDrivers, PriorityQueue };

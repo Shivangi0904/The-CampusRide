@@ -3,14 +3,18 @@ const Ride = require("../models/Ride");
 const User = require("../models/User");
 const { calculateFare } = require("../utils/fareCalculator");
 const { haversineDistance } = require("../utils/distanceCalculator");
-const { findNearestDriver } = require("../services/matchService");
 const { getIO } = require("../sockets/socketHandler");
+const {
+  clearRideOfferTimer,
+  declineCurrentRideOffer,
+  offerRideToNextDriver,
+  populateRide,
+} = require("../services/rideDispatchService");
 
 async function createRide(req, res) {
   const { pickup, drop, pickupLocation, dropLocation } = req.body;
   const distance = haversineDistance(pickupLocation, dropLocation);
   const fare = calculateFare(distance);
-  const nearest = await findNearestDriver(pickupLocation);
 
   const ride = await Ride.create({
     userId: req.user._id,
@@ -20,20 +24,14 @@ async function createRide(req, res) {
     dropLocation,
     distance,
     fare,
-    driverId: nearest?.driver?._id || null,
-    etaMinutes: nearest ? Math.max(2, Math.ceil(nearest.distanceFromPickup * 4)) : null,
+    driverId: null,
+    offeredDriverId: null,
+    etaMinutes: null,
   });
 
-  const populatedRide = await Ride.findById(ride._id)
-    .populate("userId", "name phone")
-    .populate({
-      path: "driverId",
-      select: "vehicleNumber qrCodeUrl upiId userId",
-      populate: { path: "userId", select: "name phone rating" },
-    });
-
-  getIO().to("onlineDrivers").emit("newRide", populatedRide);
-  return res.status(201).json(populatedRide);
+  const populatedRide = await populateRide(ride._id);
+  const offeredRide = await offerRideToNextDriver(ride._id);
+  return res.status(201).json(offeredRide || populatedRide);
 }
 
 async function getMyHistory(req, res) {
@@ -70,7 +68,10 @@ async function cancelRide(req, res) {
     return res.status(404).json({ message: "Ride not found" });
   }
 
+  clearRideOfferTimer(ride._id);
   ride.status = "cancelled";
+  ride.offeredDriverId = null;
+  ride.offerExpiresAt = null;
   await ride.save();
   getIO().to("onlineDrivers").emit("rideCancelled", { rideId: ride._id.toString() });
   return res.json(ride);
@@ -86,20 +87,20 @@ async function acceptRide(req, res) {
   if (ride.status !== "requested") {
     return res.status(400).json({ message: "Ride is no longer available" });
   }
+  if (!ride.offeredDriverId || ride.offeredDriverId.toString() !== driver._id.toString()) {
+    return res.status(403).json({ message: "This ride is currently being offered to another nearer driver" });
+  }
 
   const etaDistance = haversineDistance(driver.currentLocation, ride.pickupLocation);
+  clearRideOfferTimer(ride._id);
   ride.driverId = driver._id;
   ride.status = "accepted";
+  ride.offeredDriverId = null;
+  ride.offerExpiresAt = null;
   ride.etaMinutes = Math.max(2, Math.ceil(etaDistance * 4));
   await ride.save();
 
-  const populatedRide = await Ride.findById(ride._id)
-    .populate("userId", "name phone")
-    .populate({
-      path: "driverId",
-      select: "vehicleNumber qrCodeUrl upiId userId",
-      populate: { path: "userId", select: "name rating phone" },
-    });
+  const populatedRide = await populateRide(ride._id);
 
   const io = getIO();
   io.to(`student_${ride.userId}`).emit("rideAccepted", populatedRide);
@@ -109,6 +110,19 @@ async function acceptRide(req, res) {
   });
 
   return res.json(populatedRide);
+}
+
+async function declineRide(req, res) {
+  const driver = await Driver.findOne({ userId: req.user._id }).populate("userId", "name rating phone");
+  if (!driver) {
+    return res.status(404).json({ message: "Driver not found" });
+  }
+
+  const nextOffer = await declineCurrentRideOffer(req.params.rideId, driver._id);
+  return res.json({
+    success: true,
+    nextOfferedDriverId: nextOffer?.offeredDriverId?._id?.toString() || null,
+  });
 }
 
 async function updateRideStatus(req, res) {
@@ -167,6 +181,7 @@ module.exports = {
   getRide,
   cancelRide,
   acceptRide,
+  declineRide,
   updateRideStatus,
   rateDriver,
 };

@@ -32,6 +32,8 @@ export type Ride = {
   distance: number;
   fare: number;
   etaMinutes?: number | null;
+  offerExpiresAt?: string | null;
+  offerTimeoutSeconds?: number;
   status: "requested" | "accepted" | "ongoing" | "completed" | "cancelled";
   pickupLocation: { lat: number; lng: number };
   dropLocation: { lat: number; lng: number };
@@ -60,6 +62,7 @@ export const apiService = {
   getRide: (rideId: string) => api.get<Ride>(`/rides/${rideId}`).then((res) => res.data),
   cancelRide: (rideId: string) => api.put<Ride>(`/rides/cancel/${rideId}`).then((res) => res.data),
   acceptRide: (rideId: string) => api.post<Ride>(`/rides/accept/${rideId}`).then((res) => res.data),
+  declineRide: (rideId: string) => api.post(`/rides/decline/${rideId}`).then((res) => res.data),
   updateRideStatus: (rideId: string, status: string) =>
     api.put<Ride>(`/rides/status/${rideId}`, { status }).then((res) => res.data),
   rateRide: (rideId: string, rating: number) =>

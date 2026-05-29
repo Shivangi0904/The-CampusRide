@@ -25,7 +25,7 @@ export default function DriverHomeScreen() {
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [incomingRide, setIncomingRide] = useState<Ride | null>(null);
   const [activeRide, setActiveRide] = useState<Ride | null>(null);
-  const [countdown, setCountdown] = useState(15);
+  const [countdown, setCountdown] = useState(20);
   const [earnings, setEarnings] = useState<EarningsData | null>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState("");
   const [upiId, setUpiId] = useState("");
@@ -87,11 +87,12 @@ export default function DriverHomeScreen() {
     const socket = getSocket();
 
     function onNewRide(ride: Ride) {
+      console.log("NEW RIDE RECEIVED", ride);
       if (!isOnline || activeRide) {
         return;
       }
       setIncomingRide(ride);
-      setCountdown(15);
+      setCountdown(getSecondsLeft(ride.offerExpiresAt, ride.offerTimeoutSeconds || 20));
       showToast("New ride request nearby");
     }
 
@@ -101,11 +102,27 @@ export default function DriverHomeScreen() {
       }
     }
 
+    function onRideExpired({ rideId }: { rideId: string }) {
+      if (incomingRide?._id === rideId) {
+        setIncomingRide(null);
+      }
+    }
+
+    function onRideCancelled({ rideId }: { rideId: string }) {
+      if (incomingRide?._id === rideId) {
+        setIncomingRide(null);
+      }
+    }
+
     socket.on("newRide", onNewRide);
     socket.on("rideTaken", onRideTaken);
+    socket.on("rideExpired", onRideExpired);
+    socket.on("rideCancelled", onRideCancelled);
     return () => {
       socket.off("newRide", onNewRide);
       socket.off("rideTaken", onRideTaken);
+      socket.off("rideExpired", onRideExpired);
+      socket.off("rideCancelled", onRideCancelled);
     };
   }, [activeRide, incomingRide?._id, isOnline, showToast]);
 
@@ -113,14 +130,15 @@ export default function DriverHomeScreen() {
     if (!incomingRide) {
       return;
     }
-    if (countdown <= 0) {
-      setIncomingRide(null);
-      return;
-    }
 
-    const timer = setTimeout(() => setCountdown((value) => value - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [countdown, incomingRide]);
+    const updateCountdown = () => {
+      setCountdown(getSecondsLeft(incomingRide.offerExpiresAt, incomingRide.offerTimeoutSeconds || 20));
+    };
+
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [incomingRide]);
 
   async function toggleOnline() {
     const next = !isOnline;
@@ -139,9 +157,23 @@ export default function DriverHomeScreen() {
       return;
     }
     const ride = await apiService.acceptRide(incomingRide._id);
-    getSocket().emit("acceptRide", { rideId: ride._id, driverId: user?._id });
     setActiveRide(ride);
     setIncomingRide(null);
+  }
+
+  async function declineRide() {
+    if (!incomingRide) {
+      return;
+    }
+
+    try {
+      await apiService.declineRide(incomingRide._id);
+      setIncomingRide(null);
+      showToast("Ride moved to the next nearest driver");
+    } catch (error) {
+      const message = getPaymentErrorMessage(error);
+      showToast(message || "Unable to decline this ride right now");
+    }
   }
 
   async function updateStatus(status: "ongoing" | "completed") {
@@ -149,7 +181,6 @@ export default function DriverHomeScreen() {
       return;
     }
     const ride = await apiService.updateRideStatus(activeRide._id, status);
-    getSocket().emit("updateRideStatus", { rideId: ride._id, status });
     if (status === "completed") {
       setActiveRide(null);
       apiService
@@ -308,13 +339,13 @@ export default function DriverHomeScreen() {
                 <Text style={[styles.rideTitle, { color: colors.text }]}>Incoming ride</Text>
                 <Text style={[styles.route, { color: colors.text }]}>{incomingRide.pickup} to {incomingRide.drop}</Text>
                 <Text style={[styles.statusText, { color: colors.textMuted }]}>
-                  {formatCurrency(incomingRide.fare)} • {incomingRide.distance} km • {countdown}s left
+                  {formatCurrency(incomingRide.fare)} • {incomingRide.distance} km • {countdown}s left to accept
                 </Text>
                 <View style={styles.actionRow}>
                   <Pressable style={[styles.acceptButton, { backgroundColor: colors.primary }]} onPress={acceptRide}>
                     <Text style={styles.actionText}>Accept</Text>
                   </Pressable>
-                  <Pressable style={[styles.declineButton, { backgroundColor: colors.danger }]} onPress={() => setIncomingRide(null)}>
+                  <Pressable style={[styles.declineButton, { backgroundColor: colors.danger }]} onPress={declineRide}>
                     <Text style={styles.actionText}>Decline</Text>
                   </Pressable>
                 </View>
@@ -340,6 +371,15 @@ export default function DriverHomeScreen() {
       </View>
     </View>
   );
+}
+
+function getSecondsLeft(offerExpiresAt?: string | null, fallbackSeconds = 20) {
+  if (!offerExpiresAt) {
+    return fallbackSeconds;
+  }
+
+  const remainingMs = new Date(offerExpiresAt).getTime() - Date.now();
+  return Math.max(0, Math.ceil(remainingMs / 1000));
 }
 
 function getPaymentErrorMessage(error: unknown) {
